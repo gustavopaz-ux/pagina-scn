@@ -1,0 +1,55 @@
+name: deploy
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar o codigo
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "http://x:${{ gitea.token }}@gitea:3000/${{ gitea.repository }}.git" "${{ gitea.sha }}"
+          git checkout -q FETCH_HEAD
+
+      - name: Definir nome da imagem
+        run: |
+          OWNER=$(echo "${{ gitea.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "IMAGE=localhost:3000/$OWNER/pagina-scn:${{ gitea.sha }}" >> "$GITHUB_ENV"
+
+      - name: Build da imagem
+        run: docker build -t "$IMAGE" .
+
+      - name: Push para o registry do Gitea
+        run: |
+          echo "${{ secrets.REGISTRY_TOKEN }}" | docker login localhost:3000 -u "${{ gitea.repository_owner }}" --password-stdin
+          docker push "$IMAGE"
+
+      - name: Deploy no Portainer
+        env:
+          PORTAINER_URL: https://portainer:9443
+          PORTAINER_TOKEN: ${{ secrets.PORTAINER_TOKEN }}
+        run: |
+          api() { curl -sSk --fail-with-body -H "X-API-Key: $PORTAINER_TOKEN" -H "Content-Type: application/json" "$@"; }
+
+          STACKS=$(api "$PORTAINER_URL/api/stacks")
+          STACK_ID=$(echo "$STACKS" | jq -r '.[] | select(.Name=="pagina-scn") | .Id')
+
+          if [ -z "$STACK_ID" ]; then
+            echo "Criando a stack"
+            ENDPOINTS=$(api "$PORTAINER_URL/api/endpoints")
+            ENDPOINT_ID=$(echo "$ENDPOINTS" | jq -r '.[0].Id')
+            BODY=$(jq -n --rawfile file docker-compose.yml --arg image "$IMAGE" \
+              '{name: "pagina-scn", stackFileContent: $file, env: [{name: "IMAGE", value: $image}]}')
+            api -X POST "$PORTAINER_URL/api/stacks/create/standalone/string?endpointId=$ENDPOINT_ID" -d "$BODY" > /dev/null
+          else
+            echo "Atualizando a stack $STACK_ID"
+            ENDPOINT_ID=$(echo "$STACKS" | jq -r '.[] | select(.Name=="pagina-scn") | .EndpointId')
+            BODY=$(jq -n --rawfile file docker-compose.yml --arg image "$IMAGE" \
+              '{stackFileContent: $file, env: [{name: "IMAGE", value: $image}], prune: true, pullImage: false}')
+            api -X PUT "$PORTAINER_URL/api/stacks/$STACK_ID?endpointId=$ENDPOINT_ID" -d "$BODY" > /dev/null
+          fi
+
+          echo "Deploy concluido: $IMAGE"
