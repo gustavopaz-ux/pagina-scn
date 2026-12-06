@@ -1,0 +1,7 @@
+services:
+  web:
+    image: ${IMAGE}
+    container_name: pagina-scn
+    restart: unless-stopped
+    ports:
+      - "8081:80"
