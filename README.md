@@ -17,3 +17,7 @@ A página fica em http://localhost:8081.
 - `PORTAINER_TOKEN`: token de acesso do Portainer
 
 Página baseada em https://github.com/lanverly/scnpipe (licença MIT).
+
+## Autores
+- Gustavo Paz
+- Igor Cafagna
